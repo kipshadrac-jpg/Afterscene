@@ -1,0 +1,7 @@
+{
+  "jobs": [
+    { "name": "import-titles", "schedule": "20 2,14 * * *", "timezone": "UTC", "command": "node jobs/import.js", "timeout_minutes": 15 },
+    { "name": "clean-uploads", "schedule": "50 0 * * *", "timezone": "UTC", "command": "node jobs/clean-uploads.js", "timeout_minutes": 10 }
+  ],
+  "secrets": ["TMDB_API_KEY"]
+}
