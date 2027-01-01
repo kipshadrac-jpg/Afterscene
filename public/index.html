@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Afterscene</title>
+<meta name="description" content="Follow the movies and shows you love, and share posts, reviews and live chat with everyone else watching.">
+<meta name="theme-color" content="#A3122F">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Afterscene">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="preconnect" href="https://image.tmdb.org">
+<link rel="preload" href="/fonts/anybody.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#view">Skip to content</a>
+<header class="bar">
+  <button id="menu" class="menu" aria-label="Movies and shows you follow" aria-expanded="false" aria-controls="drawer"><i></i><i></i><i></i></button>
+  <a class="brand" href="/">Afterscene</a>
+  <div id="who" class="who"></div>
+</header>
+<div id="shade" class="shade" hidden></div>
+<nav id="drawer" class="drawer" aria-label="Movies and shows you follow"></nav>
+<div id="net" class="net" role="status" hidden></div>
+<main id="view" tabindex="-1"></main>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="fresh" class="fresh" role="status" hidden></div>
+<noscript>Afterscene needs JavaScript turned on.</noscript>
+<script src="/poster.js"></script>
+<script src="/pwa.js"></script>
+<script src="/me.js"></script>
+<script src="/clip.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
