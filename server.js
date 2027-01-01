@@ -28,13 +28,15 @@ app.use((req, res, next) => {
   next();
 });
 const font = (p, f) => path.join(__dirname, 'node_modules/@fontsource-variable', p, 'files', f);
-const FONTS = { 'anybody.woff2': font('anybody', 'anybody-latin-standard-normal.woff2'), 'instrument-sans.woff2': font('instrument-sans', 'instrument-sans-latin-standard-normal.woff2') };
+const FONTS = { 'plex.woff2': font('ibm-plex-sans', 'ibm-plex-sans-latin-wght-normal.woff2'), 'plex-ext.woff2': font('ibm-plex-sans', 'ibm-plex-sans-latin-ext-wght-normal.woff2') };
 app.get('/fonts/:f', (req, res) => FONTS[req.params.f] ? res.sendFile(FONTS[req.params.f], { maxAge: '30d' }) : res.sendStatus(404));
 app.use(pwa);
 app.use(express.static(path.join(__dirname, 'public'), { index: false, maxAge: '5m', etag: true, lastModified: true }));
 app.get('/health', async (req, res) => { await one('SELECT 1'); res.json({ ok: true }); });
+const siteOrigin=req=>(process.env.APP_URL||req.protocol+'://'+req.get('host')).replace(/\/+$/,'');
+app.get('/robots.txt',(req,res)=>res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /account\nDisallow: /moderation\nSitemap: '+siteOrigin(req)+'/sitemap.xml\n'));
 app.get('/sitemap.xml',async(req,res)=>{
- const origin=(process.env.APP_URL||'https://afterscene.s1.kin-ai.site').replace(/\/+$/,'');
+ const origin=siteOrigin(req);
  const [titles,creators]=await Promise.all([
   rows('SELECT id,updated_at FROM titles ORDER BY popularity DESC LIMIT 500'),
   rows('SELECT username FROM users WHERE creator_mode AND NOT suspended ORDER BY created_at DESC LIMIT 200')
@@ -58,7 +60,7 @@ api.use((req, res, next) => {
   if (req.method !== 'GET') {
     // Changes must come from our own pages.
     const site = req.get('sec-fetch-site'), origin = req.get('origin');
-    if (site ? !['same-origin', 'none'].includes(site) : origin && new URL(origin).host !== req.get('host')) fail(403, 'That request came from another site.');
+    if (site ? !['same-origin', 'none'].includes(site) : origin && (!URL.canParse(origin) || new URL(origin).host !== req.get('host'))) fail(403, 'That request came from another site.');
   }
   next();
 }, auth.load, express.json({ limit: '32kb' }));
@@ -73,7 +75,7 @@ api.post('/referrals/visit',async(req,res)=>{
  const campaign=str(req.body?.campaign||'',80,'a campaign name',false);
  const owner=code?await one('SELECT user_id FROM referral_codes WHERE code=$1',[code]):null;
  if(code&&!owner)fail(404,'That invitation link is not valid.');
- if(code||source||medium||campaign)await one('INSERT INTO referral_visits (referrer_id,code,source,medium,campaign) VALUES ($1,$2,$3,$4,$5)',[owner?.user_id||null,code,source,medium,campaign]);
+ if((code||source||medium||campaign)&&!(owner&&owner.user_id===req.user?.id))await one('INSERT INTO referral_visits (referrer_id,code,source,medium,campaign) VALUES ($1,$2,$3,$4,$5)',[owner?.user_id||null,code,source,medium,campaign]);
  res.json({ok:true});
 });
 api.get('/referrals/me',need,async(req,res)=>{
@@ -262,7 +264,7 @@ api.get('/following', need, async (req, res) => res.json({
 }));
 api.get('/library', need, async (req, res) => {
   const status = ['want','watching','watched','dropped'].includes(req.query.status) ? req.query.status : null;
-  const titles = await rows(`SELECT t.id,t.kind,t.name,t.poster,t.release_date,extract(year FROM t.first_date)::int year,s.status,s.updated_at
+  const titles = await rows(`SELECT t.id,t.kind,t.name,t.poster,t.release_date,extract(year FROM t.first_date)::int AS year,s.status,s.updated_at
     FROM user_title_status s JOIN titles t ON t.id=s.title_id
     WHERE s.user_id=$1 AND ($2::text IS NULL OR s.status=$2)
     ORDER BY s.updated_at DESC,t.name LIMIT 200`, [req.user.id,status]);
@@ -330,8 +332,9 @@ api.get('/parties',async(req,res)=>{
   EXISTS(SELECT 1 FROM party_members m WHERE m.party_id=p.id AND m.user_id=$1) joined,
   p.host_id=$1 mine
   FROM watch_parties p JOIN titles t ON t.id=p.title_id JOIN users u ON u.id=p.host_id
-  WHERE p.status<>'ended' OR p.starts_at>now()-interval '24 hours'
-  ORDER BY CASE WHEN p.status='live' THEN 0 ELSE 1 END,p.starts_at LIMIT 100`,[me(req)]);
+  WHERE p.starts_at>now()-interval '24 hours' AND NOT u.suspended
+  AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.user_id=$1 AND b.blocked_id=p.host_id) OR (b.user_id=p.host_id AND b.blocked_id=$1))
+  ORDER BY CASE p.status WHEN 'live' THEN 0 WHEN 'scheduled' THEN 1 ELSE 2 END,p.starts_at LIMIT 100`,[me(req)]);
  res.json({parties});
 });
 api.post('/parties',need,async(req,res)=>{
@@ -355,7 +358,7 @@ api.get('/parties/:id',async(req,res)=>{
   AND NOT EXISTS(SELECT 1 FROM blocks b WHERE b.user_id=$1 AND b.blocked_id=u.id) ORDER BY m.joined_at LIMIT 100`,[me(req),req.n]);
  const messages=await rows(`SELECT m.id,m.body,m.spoiler,m.created_at,u.username,CASE WHEN u.avatar_hidden AND u.id<>$1 THEN NULL ELSE u.avatar END avatar,m.user_id=$1 mine
   FROM party_messages m JOIN users u ON u.id=m.user_id WHERE m.party_id=$2 AND m.id>$3 AND (NOT m.hidden OR m.user_id=$1)
-  AND NOT EXISTS(SELECT 1 FROM blocks b WHERE b.user_id=$1 AND b.blocked_id=m.user_id) ORDER BY m.id DESC LIMIT 80`,[me(req),req.n,Number(req.query.after)||0]);
+  AND NOT EXISTS(SELECT 1 FROM blocks b WHERE b.user_id=$1 AND b.blocked_id=m.user_id) ORDER BY m.id DESC LIMIT 80`,[me(req),req.n,after(req)]);
  res.json({party:p,members,messages:messages.reverse()});
 });
 api.put('/parties/:id/join',need,async(req,res)=>{
@@ -390,6 +393,7 @@ const posts = (where, args) => rows(`SELECT p.id,p.body,p.spoiler,p.hidden,p.fea
     (SELECT count(*)::int FROM likes l WHERE l.post_id=p.id) likes, EXISTS (SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user_id=$1) liked,
     (SELECT count(*)::int FROM comments c WHERE c.post_id=p.id AND NOT c.hidden) comments
   FROM posts p JOIN users u ON u.id=p.user_id JOIN titles t ON t.id=p.title_id WHERE ${SEEN('p')} AND p.id < $2 AND ${where} ORDER BY p.id DESC LIMIT 18`, args);
+const after = req => { const n = Number(req.query.after); return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : 0; };
 const before = req => req.query.before ? id(req.query.before) : 2147483647;
 api.get('/feed', need, async (req, res) => { await one('UPDATE follows SET notified_at=NULL WHERE user_id=$1 AND notified_at IS NOT NULL', [req.user.id]); res.json({ posts: await posts('(p.title_id IN (SELECT title_id FROM follows WHERE user_id=$1) OR p.user_id IN (SELECT followed_id FROM user_follows WHERE follower_id=$1) OR p.user_id=$1)', [req.user.id, before(req)]) }); });
 api.get('/titles/:id/posts', async (req, res) => res.json({ posts: await posts('p.title_id=$3', [me(req), before(req), req.n]) }));
@@ -448,9 +452,8 @@ api.post('/titles/:id/reviews', need, async (req, res) => {
 
 /* ---- Chat ---- */
 api.get('/titles/:id/chat', async (req, res) => {
-  const after = Number(req.query.after) || 0;
   const list = await rows(`SELECT m.id,m.body,m.spoiler,m.created_at,u.username,${PIC},m.user_id=$1 mine FROM messages m JOIN users u ON u.id=m.user_id
-    WHERE m.title_id=$2 AND m.id>$3 AND ${SEEN('m')} ORDER BY m.id DESC LIMIT 80`, [me(req), req.n, after]);
+    WHERE m.title_id=$2 AND m.id>$3 AND ${SEEN('m')} ORDER BY m.id DESC LIMIT 80`, [me(req), req.n, after(req)]);
   res.json({ messages: list.reverse() });
 });
 api.post('/titles/:id/chat', need, async (req, res) => {
