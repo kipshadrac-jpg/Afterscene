@@ -1,6 +1,6 @@
 // Opens the app without a connection and shows what was last loaded.
 const SHELL = 'as-shell-__VERSION__', DATA = 'as-data';
-const FILES = ['/', '/style.css', '/poster.js', '/pwa.js', '/me.js', '/clip.js', '/app.js', '/icon.svg', '/icon-192.png', '/manifest.webmanifest', '/fonts/anybody.woff2', '/fonts/instrument-sans.woff2'];
+const FILES = ['/', '/style.css', '/theme.js', '/poster.js', '/pwa.js', '/me.js', '/clip.js', '/app.js', '/icon.svg', '/icon-192.png', '/manifest.webmanifest', '/fonts/plex.woff2', '/fonts/plex-ext.woff2'];
 // Answers worth keeping for offline. Moderation, search and chat always need a connection.
 const KEEP = /^\/api\/(me|following|feed|discover|titles\/\d+(\/(posts|reviews))?|posts\/\d+(\/comments)?)$/;
 
@@ -31,7 +31,7 @@ async function data(req) {
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   // Posters from other sites, uploads and everything that changes data go straight to the network.
-  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/media/')) return;
+  if (e.request.method !== 'GET' || u.origin !== location.origin || /^\/(media\/|robots\.txt$|sitemap\.xml$|health$)/.test(u.pathname)) return;
   if (u.pathname.startsWith('/api/')) { if (KEEP.test(u.pathname)) e.respondWith(data(e.request)); return; }
   if (e.request.mode === 'navigate') { e.respondWith(caches.open(SHELL).then(c => c.match('/')).then(r => r || fetch(e.request))); return; }
   if (FILES.includes(u.pathname)) e.respondWith(caches.open(SHELL).then(c => c.match(u.pathname)).then(r => r || fetch(e.request)));

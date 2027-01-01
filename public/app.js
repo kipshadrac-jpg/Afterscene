@@ -11,6 +11,7 @@ function h(tag, props, ...kids) {
     if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (k === 'bg') e.style.backgroundImage = `url("${v}")`;
     else if (k === 'width%') e.style.width = v + '%';
+    else if (k === 'tall') e.style.height = v + 'px';
     else if (['value', 'checked', 'disabled', 'muted', 'innerHTML'].includes(k)) e[k] = v;
     else e.setAttribute(k, v === true && !k.startsWith('aria-') ? '' : v);
   }
@@ -20,7 +21,8 @@ function h(tag, props, ...kids) {
 const ICON = {
   heart: 'M12 20s-7.5-4.6-9-9.2C1.9 7.200 4.200 4.500 7.200 4.500c2 0 3.700 1.100 4.800 2.900 1.100-1.800 2.800-2.900 4.800-2.900 3 0 5.300 2.700 4.200 6.300C19.500 15.400 12 20 12 20z', talk: 'M4 5h16v11H10l-5 4v-4H4z', share: 'M12 15V4m0 0L8 8m4-4 4 4M5 13v7h14v-7',
   dots: 'M5 12h.01M12 12h.01M19 12h.01', plus: 'M12 5v14M5 12h14', check: 'M5 13l4.500 4.500L19 7', x: 'M6 6l12 12M18 6 6 18', search: 'M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13zM15.500 15.500 20 20',
-  play: 'M8 5l11 7-11 7z', stack: 'M8 8h12v12H8zM4 16V4h12', left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', send: 'M4 12 20 4l-5 16-3.500-6.500z', grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', rows: 'M5 4h14v9H5zM5 17h14M5 20.500h9'
+  play: 'M8 5l11 7-11 7z', stack: 'M8 8h12v12H8zM4 16V4h12', left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', send: 'M4 12 20 4l-5 16-3.500-6.500z', grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', rows: 'M5 4h14v9H5zM5 17h14M5 20.500h9',
+  moon: 'M20.400 15.400A9 9 0 0 1 8.600 3.600 9 9 0 1 0 20.400 15.400z', sun: 'M12 3v1m0 16v1m9-9h-1M4 12H3m15.400 6.400-.700-.700M6.300 6.300l-.700-.700m12.800 0-.700.700M6.300 17.700l-.700.700M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z'
 };
 const icon = n => h('span', { innerHTML: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>` }).firstChild;
 async function api(path, method = 'GET', body) {
@@ -36,10 +38,13 @@ async function api(path, method = 'GET', body) {
 const growthAttribution = (() => {
   const params=new URLSearchParams(location.search);
   const current={code:(params.get('ref')||'').toUpperCase(),source:params.get('utm_source')||'',medium:params.get('utm_medium')||'',campaign:params.get('utm_campaign')||''};
+  // Counted once: the details leave the address, so a reload isn't another visit.
+  const landed=!!(current.code||current.source||current.medium||current.campaign);
+  if(landed){for(const k of ['ref','utm_source','utm_medium','utm_campaign'])params.delete(k);history.replaceState(history.state,'',location.pathname+(params.size?'?'+params:''));}
   try{
     if(current.code||current.source||current.medium||current.campaign)sessionStorage.setItem('afterscene-growth',JSON.stringify(current));
-    return {...{code:'',source:'',medium:'',campaign:''},...JSON.parse(sessionStorage.getItem('afterscene-growth')||'{}')};
-  }catch{return current;}
+    return {...{code:'',source:'',medium:'',campaign:''},...JSON.parse(sessionStorage.getItem('afterscene-growth')||'{}'),landed};
+  }catch{return {...current,landed};}
 })();
 let toastTimer;
 const toast = m => { $('#toast').textContent = m; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 3600); };
@@ -110,6 +115,27 @@ function setDrawer(on) {
   menu.setAttribute('aria-expanded', on); shade.hidden = !on || wide.matches; drawer.inert = !on;
   if (on && !wide.matches) drawer.querySelector('a,button')?.focus({ preventScroll: true });
 }
+/* ---- Top bar: slides away with the page as you scroll down, and back as you scroll up ---- */
+const bar = $('#bar');
+let barY = 0, lastY = scrollY, barFrame = 0, moving = 0, keepY = 0;
+const placeBar = () => { bar.style.transform = `translate3d(0,${barY}px,0)`; document.documentElement.style.setProperty('--bar-y', barY + 'px'); bar.classList.toggle('off', scrollY > 4); };
+const showBar = () => { barY = 0; lastY = Math.max(0, scrollY); placeBar(); };
+// Remembered with the page, so going back lands where you were.
+const saveY = () => { clearTimeout(keepY); try { history.replaceState({ ...history.state, y: Math.round(scrollY) }, ''); } catch { /* too many at once */ } };
+addEventListener('scroll', () => {
+  barFrame ||= requestAnimationFrame(() => {
+    barFrame = 0;
+    const y = Math.max(0, scrollY);
+    barY = y === 0 ? 0 : Math.min(0, Math.max(-bar.offsetHeight, barY - (y - lastY)));
+    lastY = y; placeBar();
+  });
+  clearTimeout(keepY); keepY = setTimeout(() => { if (!moving) saveY(); }, 200);
+}, { passive: true });
+bar.addEventListener('focusin', showBar);
+$('#seek').onclick = () => {
+  if (location.pathname !== '/') go('/'); else scrollTo(0, 0);
+  showBar(); $('.find input')?.focus({ preventScroll: true });
+};
 menu.onclick = () => { setDrawer(!document.body.classList.contains('open')); if (user) refresh(); };
 shade.onclick = () => setDrawer(false);
 addEventListener('keydown', e => { if (e.key === 'Escape' && !wide.matches && document.body.classList.contains('open') && !document.querySelector('dialog')) { setDrawer(false); menu.focus(); } });
@@ -151,7 +177,8 @@ function drawDrawer() {
     h('a', { class: 'row', href: '/rules', 'aria-current': here('/rules') }, 'House rules and credits'),
     mine.row(), pwa.row()
   );
-  drawer.replaceChildren(h('h2', null, "You're following"), h('div', { class: 'list' }, items), footer);
+  const mode = h('button', { class: 'icon', 'aria-pressed': theme.dark(), 'aria-label': 'Dark mode', onclick: () => { theme.flip(); mode.setAttribute('aria-pressed', theme.dark()); mode.replaceChildren(icon(theme.dark() ? 'sun' : 'moon')); } }, icon(theme.dark() ? 'sun' : 'moon'));
+  drawer.replaceChildren(h('div', { class: 'top' }, h('h2', null, "You're following"), mode), h('div', { class: 'list' }, items), footer);
   $('#who').replaceChildren(user
     ? h('a', { href: '/account', 'aria-label': 'Your account, ' + user.username }, face(user.username, user.avatar))
     : h('button', { onclick: () => signIn() }, 'Sign in')
@@ -181,7 +208,15 @@ async function discover() {
   const q = h('input', { type: 'search', placeholder: 'Search any movie or show', 'aria-label': 'Search any movie or show', enterkeyhint: 'search', maxlength: 80, oninput: () => { clearTimeout(timer); timer = setTimeout(load, 450); } });
   let timer, turn = 0;
   const pickers = h('div', null, press('list', [['popular', 'Popular'], ['new', 'Just out'], ['soon', 'Coming soon']], 'tabs'), press('kind', [['', 'All'], ['movie', 'Movies'], ['tv', 'TV shows']], 'chips'));
-  view.replaceChildren(h('div', { class: 'wrap' }, h('h1', null, 'Find your people for every movie and show'), h('p', { class: 'lead' }, 'Follow what you watch. Each title has its own space for pictures, clips, reviews and live chat.'), pwa.card(),
+  const fan = h('div', { class: 'fan' });
+  // Posters from further down the list, so they don't repeat the first row. They change each day.
+  const deal = titles => {
+    if (fan.firstChild) return;
+    const posters = titles.filter(t => t.poster), pool = posters.length > 13 ? posters.slice(8) : posters, n = Math.min(5, pool.length), from = Math.floor(Date.now() / 864e5) * 5;
+    if (n >= 3) fan.replaceChildren(...Array.from({ length: n }, (_, i) => pool[(from + i) % pool.length]).map(t => h('a', { href: '/t/' + t.id, 'aria-label': t.name }, art(t, true))));
+  };
+  view.replaceChildren(h('div', { class: 'wrap' }, h('section', { class: 'intro' }, h('h1', null, 'Find your people for every movie and show'), fan, h('p', { class: 'lead' }, 'Follow what you watch. Each title has its own space for pictures, clips, reviews and live chat.'),
+    !user && h('div', { class: 'act' }, h('button', { class: 'btn', onclick: () => signIn(true) }, 'Join Afterscene'))), pwa.card(),
     h('form', { class: 'find', role: 'search', onsubmit: e => { e.preventDefault(); clearTimeout(timer); load(); q.blur(); } }, icon('search'), q), pickers, out));
   async function load() {
     const mine = ++turn, term = q.value.trim();
@@ -190,6 +225,7 @@ async function discover() {
       const r = await api(term ? '/search?q=' + encodeURIComponent(term) : `/discover?list=${pickState.list}&kind=${pickState.kind}`);
       if (mine !== turn || my !== nav) return;
       const titles = Array.isArray(r?.titles) ? r.titles.filter(t => t && Number.isInteger(Number(t.id)) && typeof t.name === 'string' && t.name.trim()) : [];
+      if (!term) deal(titles);
       const cards = titles.map(t => { try { return card(t); } catch (error) { console.warn('Skipping a title card:', error); return null; } }).filter(Boolean);
       out.replaceChildren(cards.length ? h('ul', { class: 'grid' }, cards) : term ? none(`Nothing called “${term}”`, 'Check the spelling, or try the original title.') : none('The list is being refreshed', 'We could not display this set of titles yet. Try again in a moment.', h('button', { class: 'btn', onclick: load }, 'Refresh list')));
       if (r.source?.source && r.source?.finished_at) {
@@ -263,14 +299,14 @@ async function wall(t, body) {
   };
   await show();
 }
-async function pages(out, url, grid, empty) {
+async function pages(out, url, grid, empty, first) {
   const my = nav, list = h('div', { class: grid ? 'tiles' : 'feed' }), more = h('div', { class: 'none' });
   out.replaceChildren(list, more);
   const load = async before => {
-    const { posts } = await api(url(before ? '?before=' + before : ''));
+    const { posts } = !before && first ? { posts: first } : await api(url(before ? '?before=' + before : ''));
     if (my !== nav) return;
     if (!posts.length && !before) { out.replaceChildren(empty()); return; }
-    list.append(...posts.map(grid ? tile : post));
+    list.append(...posts.filter(p => p.media?.length).map(grid ? tile : post));
     more.replaceChildren(...(posts.length === 18 ? [h('button', { class: 'btn quiet', onclick: tried(() => load(posts.at(-1).id)) }, 'Show older posts')] : []));
   };
   await load();
@@ -309,7 +345,7 @@ async function comments(p, box, count) {
 function sayBox(label, max, send, extra) {
   const ta = h('textarea', { rows: 1, maxlength: max, placeholder: label, 'aria-label': label, oninput: () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 3, 140) + 'px'; }, onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); f.requestSubmit(); } } });
   const b = h('button', { class: 'btn', 'aria-label': 'Send' }, icon('send'));
-  const f = h('form', { onsubmit: tried(async e => { e.preventDefault(); if (!ta.value.trim() || b.disabled || !signedIn()) return; b.disabled = true; try { await send(ta.value.trim()); ta.value = ''; ta.style.height = ''; ta.focus(); } finally { b.disabled = false; } }) }, extra, h('div', { class: 'say' }, ta, b));
+  const f = h('form', { onsubmit: tried(async e => { e.preventDefault(); if (!ta.value.trim() || b.disabled || !signedIn(() => f.requestSubmit())) return; b.disabled = true; try { await send(ta.value.trim()); ta.value = ''; ta.style.height = ''; ta.focus(); } finally { b.disabled = false; } }) }, extra, h('div', { class: 'say' }, ta, b));
   return f;
 }
 
@@ -368,7 +404,7 @@ async function reviews(t, body) {
   body.append(out);
   if (total) out.append(h('div', { class: 'score' }, h('div', null, h('strong', null, t.stars), starRow(Math.round(t.stars)), h('div', { class: 'facts' }, many(total, 'review'))), h('ul', { class: 'bars' }, [5, 4, 3, 2, 1].map(s => { const n = r.spread.find(x => x.stars === s)?.n || 0; return h('li', { 'aria-label': `${s} stars: ${n}` }, s, h('span', null, h('em', { 'width%': n / total * 100 })), n); }))));
   const write = h('button', { class: 'btn', onclick: () => { if (signedIn(() => { route(); })) rate(t, mine); } }, mine ? 'Edit your review' : 'Write a review');
-  if (!t.released) { out.append(none('Reviews open on release day', `${t.name} comes out ${nice(t.release_date)}. Until then, talk about it in the live chat.`, h('a', { class: 'btn', href: `/t/${t.id}/chat` }, 'Open live chat'))); return; }
+  if (!t.released) { out.append(none('Reviews open on release day', `${t.name} comes out ${t.release_date ? nice(t.release_date) : 'in ' + t.year}. Until then, talk about it in the live chat.`, h('a', { class: 'btn', href: `/t/${t.id}/chat` }, 'Open live chat'))); return; }
   if (!r.reviews.length) { out.append(none('No reviews yet', `Seen ${t.name}? Give it a score and say why.`, write)); return; }
   out.append(h('div', { class: 'act' }, write), h('br'), h('ul', null, r.reviews.map(x => { const li = h('li', { class: 'review' }, h('div', { class: 'by' }, face(x.username, x.avatar), h('div', null, h('a', { href: '/u/' + encodeURIComponent(x.username) }, h('b', null, x.username)), h('small', null, ', ' + ago(x.created_at)), h('br'), starRow(x.stars)), dots('review', x, () => route())), x.body && veil(h('div', null, h('p', null, x.body)), x.spoiler)); return li; })));
 }
@@ -384,7 +420,7 @@ function rate(t, old) {
 /* ---- Live chat ---- */
 async function chat(t, body) {
   const my = nav, log = h('div', { class: 'log', role: 'log', 'aria-label': 'Messages' }), spoil = h('input', { type: 'checkbox' });
-  let last = 0, prev = null, busy = false;
+  let last = 0, prev = null, busy = false, timer = 0;
   const add = list => {
     const atEnd = innerHeight + scrollY > document.documentElement.scrollHeight - 160;
     if (list.length && !last) log.replaceChildren();
@@ -401,21 +437,22 @@ async function chat(t, body) {
   const poll = async () => { if (busy) return; busy = true; try { const r = await api(`/titles/${t.id}/chat?after=${last}`); if (my === nav) add(r.messages); } finally { busy = false; } };
   log.append(none('Start the conversation', `Nobody has said anything about ${t.name} yet.`));
   view.classList.add('chatting');
+  stopChat = () => { clearInterval(timer); view.classList.remove('chatting'); stopChat = () => {}; };
   body.append(h('div', { class: 'chat' }, log, h('div', { class: 'dock' }, sayBox('Message everyone here', 800, async text => { await api(`/titles/${t.id}/chat`, 'POST', { body: text, spoiler: spoil.checked }); spoil.checked = false; await poll(); scrollTo(0, document.documentElement.scrollHeight); }, h('label', { class: 'tick' }, spoil, h('span', null, 'Hide as a spoiler'))))));
   await poll();
   if (my !== nav) return;
   if (last) scrollTo(0, document.documentElement.scrollHeight);
-  const timer = setInterval(() => { if (!document.hidden) poll().catch(() => {}); }, 3000);
-  stopChat = () => { clearInterval(timer); view.classList.remove('chatting'); stopChat = () => {}; };
+  timer = setInterval(() => { if (!document.hidden) poll().catch(() => {}); }, 3000);
 }
 
 /* ---- Item menu: delete, report, block ---- */
+const named = type => ({ picture: 'profile picture', party_message: 'message' })[type] || type;
 function dots(type, it, gone) {
-  return h('button', { class: 'icon', 'aria-label': 'Options for ' + it.username + "'s " + type, onclick: () => {
-    const remove = () => confirmBox(`Delete this ${type}?`, "It can't be brought back.", 'Delete', async () => { await api(`/items/${type}/${it.id}`, 'DELETE'); gone(); toast('Deleted'); });
+  return h('button', { class: 'icon', 'aria-label': 'Options for ' + it.username + "'s " + named(type), onclick: () => {
+    const remove = () => confirmBox(`Delete this ${named(type)}?`, "It can't be brought back.", 'Delete', async () => { await api(`/items/${type}/${it.id}`, 'DELETE'); gone(); toast('Deleted'); });
     if (it.mine) return remove();
     if (!signedIn()) return;
-    const d = dialog(`${it.username}'s ${type}`, h('div', { class: 'options' },
+    const d = dialog(`${it.username}'s ${named(type)}`, h('div', { class: 'options' },
       h('button', { class: 'btn quiet', onclick: () => { d.close(); report(type, it); } }, 'Report to moderators'),
       it.avatar && h('button', { class: 'btn quiet', onclick: () => { d.close(); report('picture', it); } }, 'Report profile picture'),
       h('button', { class: 'btn quiet', onclick: () => { d.close(); confirmBox(`Block ${it.username}?`, "You won't see anything they post. They aren't told.", 'Block', async () => { await api('/blocks/' + it.username, 'PUT'); toast(`Blocked ${it.username}`); route(); }); } }, 'Block ' + it.username),
@@ -424,7 +461,7 @@ function dots(type, it, gone) {
 }
 function report(type, it) {
   const send = reason => tried(async () => { await api('/reports', 'POST', { type, id: it.id, name: it.username, reason }); d.close(); toast('Reported. A moderator will look at it.'); });
-  const d = dialog(`What's wrong with this ${type === 'picture' ? 'profile picture' : type}?`, h('div', { class: 'options' }, ['Abuse or hate', 'Nudity or sexual content', 'Violence or harm', 'Spoiler with no warning', 'Copied without permission', 'Spam or a scam'].map(r => h('button', { class: 'btn quiet', onclick: send(r) }, r))));
+  const d = dialog(`What's wrong with this ${named(type)}?`, h('div', { class: 'options' }, ['Abuse or hate', 'Nudity or sexual content', 'Violence or harm', 'Spoiler with no warning', 'Copied without permission', 'Spam or a scam'].map(r => h('button', { class: 'btn quiet', onclick: send(r) }, r))));
 }
 
 /* ---- Communities and discussions ---- */
@@ -439,19 +476,19 @@ async function communityPage(slug){
  const facts=h('p',{class:'facts'},many(c.members,'member'));
  const join=h('button',{class:'btn '+(c.joined?'quiet':''),onclick:tried(async()=>{if(!signedIn(()=>route()))return;await api('/communities/'+slug+'/join',c.joined?'DELETE':'PUT');c.joined=!c.joined;c.members+=c.joined?1:-1;join.textContent=c.joined?'Joined':'Join community';join.classList.toggle('quiet',c.joined);facts.textContent=many(c.members,'member');})},c.joined?'Joined':'Join community');
  const title=h('input',{name:'title',maxlength:120,placeholder:'Give your discussion a title',required:true}),body=h('textarea',{name:'body',rows:4,maxlength:4000,placeholder:'What would you like to talk about?'}),spoiler=h('input',{type:'checkbox'});
- const form=h('form',{class:'discussion-form',onsubmit:async e=>{e.preventDefault();if(!signedIn(()=>route()))return;const button=form.querySelector('button[type=submit]');button.disabled=true;try{const result=await api('/communities/'+slug+'/discussions','POST',{title:title.value,body:body.value,spoiler:spoiler.checked});history.pushState(null,'','/c/'+slug+'/d/'+result.id);await route();}catch(error){toast(error.message);button.disabled=false;}}},h('h2',null,'Start a discussion'),title,body,h('label',{class:'tick'},spoiler,h('span',null,'Contains spoilers')),h('button',{class:'btn',type:'submit'},'Post discussion'));
+ const form=h('form',{class:'discussion-form',onsubmit:async e=>{e.preventDefault();if(!signedIn(()=>form.requestSubmit()))return;const button=form.querySelector('button[type=submit]');button.disabled=true;try{const result=await api('/communities/'+slug+'/discussions','POST',{title:title.value,body:body.value,spoiler:spoiler.checked});await go('/c/'+slug+'/d/'+result.id);}catch(error){toast(error.message);button.disabled=false;}}},h('h2',null,'Start a discussion'),title,body,h('label',{class:'tick'},spoiler,h('span',null,'Contains spoilers')),h('button',{class:'btn',type:'submit'},'Post discussion'));
  const list=h('div',{class:'discussion-list'});list.replaceChildren(...(discussions.length?discussions.map(d=>discussionCard(d,slug)):[none('No discussions yet','Start the first conversation in this community.')]));
  view.replaceChildren(h('div',{class:'wrap'},h('a',{class:'text',href:'/communities'},'← All communities'),h('h1',null,c.name),h('p',{class:'lead'},c.description),h('div',{class:'act'},join,facts),form,h('h2',null,'Latest discussions'),list));
 }
-function discussionCard(d,slug){return h('article',{class:'discussion-card'},h('a',{href:'/c/'+slug+'/d/'+d.id},h('h2',null,d.title),d.body&&h('p',null,d.spoiler?'Spoiler-protected discussion':d.body),h('small',null,'Started by '+d.username+' · '+ago(d.created_at)+' · '+many(d.replies,'reply'))),dots('discussion',d,()=>route()));}
+function discussionCard(d,slug){return h('article',{class:'discussion-card'},h('a',{href:'/c/'+slug+'/d/'+d.id},h('h2',null,d.title),d.body&&h('p',null,d.spoiler?'Spoiler-protected discussion':d.body),h('small',null,'Started by '+d.username+' · '+ago(d.created_at)+' · '+many(d.replies,'reply','replies'))),dots('discussion',d,()=>route()));}
 async function discussionPage(slug,did){
  const my=nav,{community:c,discussion:d,replies}=await api('/communities/'+slug+'/discussions/'+did);if(my!==nav)return;document.title=d.title+' · '+c.name;
  const replyList=h('div',{class:'reply-list'});
  const render=()=>replyList.replaceChildren(...(replies.length?replies.map(r=>h('article',{class:'reply-card'},h('div',{class:'byline'},h('a',{href:'/u/'+encodeURIComponent(r.username)},r.username),h('small',null,' · '+ago(r.created_at))),veil(h('p',null,r.body),r.spoiler),dots('reply',r,()=>route()))):[none('No replies yet','Be the first to add something useful to this discussion.')]));
  render();
  const textBox=h('textarea',{rows:3,maxlength:1200,placeholder:'Write a thoughtful reply…'}),spoiler=h('input',{type:'checkbox'});
- const form=h('form',{class:'discussion-form',onsubmit:async e=>{e.preventDefault();if(!signedIn(()=>route()))return;const button=form.querySelector('button[type=submit]');button.disabled=true;try{const {reply}=await api('/communities/'+slug+'/discussions/'+did+'/replies','POST',{body:textBox.value,spoiler:spoiler.checked});replies.push(reply);textBox.value='';spoiler.checked=false;render();}catch(error){toast(error.message);}button.disabled=false;}},h('h2',null,'Add your reply'),textBox,h('label',{class:'tick'},spoiler,h('span',null,'Contains spoilers')),h('button',{class:'btn',type:'submit'},'Reply'));
- view.replaceChildren(h('div',{class:'wrap'},h('a',{class:'text',href:'/c/'+slug},'← '+c.name),h('h1',null,d.title),h('p',{class:'facts'},'Started by '+d.username+' · '+ago(d.created_at)),veil(h('div',{class:'discussion-body'},h('p',null,d.body)),d.spoiler),form,h('h2',null,'Replies'),replyList));
+ const form=h('form',{class:'discussion-form',onsubmit:async e=>{e.preventDefault();if(!signedIn(()=>form.requestSubmit()))return;const button=form.querySelector('button[type=submit]');button.disabled=true;try{const {reply}=await api('/communities/'+slug+'/discussions/'+did+'/replies','POST',{body:textBox.value,spoiler:spoiler.checked});replies.push(reply);textBox.value='';spoiler.checked=false;render();}catch(error){toast(error.message);}button.disabled=false;}},h('h2',null,'Add your reply'),textBox,h('label',{class:'tick'},spoiler,h('span',null,'Contains spoilers')),h('button',{class:'btn',type:'submit'},'Reply'));
+ view.replaceChildren(h('div',{class:'wrap'},h('a',{class:'text',href:'/c/'+slug},'← '+c.name),h('h1',null,d.title),h('p',{class:'facts'},'Started by '+d.username+' · '+ago(d.created_at)),d.body&&veil(h('div',{class:'discussion-body'},h('p',null,d.body)),d.spoiler),form,h('h2',null,'Replies'),replyList));
 }
 
 /* ---- Watch parties ---- */
@@ -470,7 +507,7 @@ async function partiesPage() {
     const cards = parties.map(p => h('article', { class: 'party-card' },
       h('a', { href: '/party/' + p.id },
         h('h2', null, p.title),
-        h('p', null, p.status === 'live' ? 'Live now' : new Date(p.starts_at).toLocaleString()),
+        h('p', null, p.status === 'live' ? 'Live now' : new Date(p.starts_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })),
         h('small', null, 'Hosted by ' + p.host + ' · ' + many(p.participants, 'participant'))
       ),
       h('span', { class: 'party-state ' + p.status }, p.status === 'live' ? 'LIVE' : p.status === 'ended' ? 'Ended' : 'Scheduled')
@@ -484,7 +521,7 @@ async function partyCreatePage(titleId){
  const my=nav,{title:t}=await api('/titles/'+titleId);if(my!==nav)return;
  document.title='Host a watch party · '+t.name;
  const start=h('input',{type:'datetime-local',required:true}),note=h('textarea',{rows:3,maxlength:300,placeholder:'Add a note for guests (optional)'});
- const form=h('form',{class:'party-form',onsubmit:async e=>{e.preventDefault();if(!signedIn(()=>route()))return;const b=form.querySelector('button[type=submit]');b.disabled=true;try{const {id}=await api('/parties','POST',{title_id:t.id,starts_at:new Date(start.value).toISOString(),note:note.value});history.pushState(null,'','/party/'+id);await route();}catch(error){toast(error.message);b.disabled=false;}}},h('h2',null,t.name),h('label',{class:'field'},h('span',null,'Start time (your local time)'),start),h('label',{class:'field'},h('span',null,'Message to guests'),note),h('p',{class:'facts'},'Guests will watch using their own streaming or broadcast service. Afterscene does not host or rebroadcast the title.'),h('button',{class:'btn',type:'submit'},'Create watch party'));
+ const form=h('form',{class:'party-form',onsubmit:async e=>{e.preventDefault();if(!signedIn(()=>form.requestSubmit()))return;const b=form.querySelector('button[type=submit]');b.disabled=true;try{const {id}=await api('/parties','POST',{title_id:t.id,starts_at:new Date(start.value).toISOString(),note:note.value});await go('/party/'+id);}catch(error){toast(error.message);b.disabled=false;}}},h('h2',null,t.name),h('label',{class:'field'},h('span',null,'Start time (your local time)'),start),h('label',{class:'field'},h('span',null,'Message to guests'),note),h('p',{class:'facts'},'Guests will watch using their own streaming or broadcast service. Afterscene does not host or rebroadcast the title.'),h('button',{class:'btn',type:'submit'},'Create watch party'));
  view.replaceChildren(h('div',{class:'narrow'},h('a',{class:'text',href:'/t/'+t.id},'← Back to '+t.name),h('h1',null,'Host a watch party'),form));
 }
 async function partyPage(id) {
@@ -492,6 +529,7 @@ async function partyPage(id) {
   const data = await api('/parties/' + id);
   if (my !== nav) return;
   let p = data.party, timer = null;
+  const shown = new Set();
   document.title = 'Watch party · ' + p.title;
   const log = h('div', { class: 'party-log', role: 'log', 'aria-label': 'Watch party chat' });
   const members = h('div', { class: 'party-members' });
@@ -499,31 +537,36 @@ async function partyPage(id) {
   const composer = h('div');
   const paint = () => {
     members.replaceChildren(...data.members.map(m => h('span', { class: 'party-member' }, m.username)));
-    host.replaceChildren(
+    host.replaceChildren(...[
       p.mine && p.status !== 'ended' ? h('button', { class: 'btn', onclick: tried(async () => {
         await api('/parties/' + id + '/status', 'PUT', { status: p.status === 'live' ? 'ended' : 'live' });
         await route();
       }) }, p.status === 'live' ? 'End party' : 'Start party') : null,
-      data.joined && !p.mine ? h('button', { class: 'btn quiet', onclick: tried(async () => {
+      p.status === 'ended' ? null : p.joined && !p.mine ? h('button', { class: 'btn quiet', onclick: tried(async () => {
         await api('/parties/' + id + '/join', 'DELETE');
         await route();
-      }) }, 'Leave party') : !data.joined ? h('button', { class: 'btn', onclick: tried(async () => {
+      }) }, 'Leave party') : !p.joined ? h('button', { class: 'btn', onclick: tried(async () => {
         await api('/parties/' + id + '/join', 'PUT');
         await route();
       }) }, 'Join party') : null
-    );
-    if (data.joined && p.status === 'live' && !composer.firstChild) {
+    ].filter(Boolean));
+    if (p.joined && p.status === 'live' && !composer.firstChild) {
       composer.append(sayBox('Chat with the party', 800, async text => {
         await api('/parties/' + id + '/messages', 'POST', { body: text, spoiler: false });
         await poll();
       }));
-    } else if (!data.joined || p.status !== 'live') composer.replaceChildren();
+    } else if (!p.joined || p.status !== 'live') composer.replaceChildren();
   };
   const render = () => {
-    log.replaceChildren(...data.messages.map(m => h('article', { class: 'party-message' },
-      h('b', null, m.username), h('small', null, ' · ' + ago(m.created_at)),
-      veil(h('p', null, m.body), m.spoiler), dots('party_message', m, () => route())
-    )));
+    // Only new messages are added, so an uncovered spoiler or a focused button stays as it was.
+    const fresh = data.messages.filter(m => !shown.has(m.id));
+    if (fresh.length && !shown.size) log.replaceChildren();
+    for (const m of fresh) {
+      shown.add(m.id);
+      const el = h('article', { class: 'party-message' }, dots('party_message', m, () => el.remove()),
+        h('b', null, m.username), h('small', null, ' · ' + ago(m.created_at)), veil(h('div', null, h('p', null, m.body)), m.spoiler));
+      log.append(el);
+    }
     if (!data.messages.length) log.replaceChildren(none('The room is quiet', 'Messages appear here when the party is live.'));
   };
   const guide = h('p', { class: 'party-guide' }, 'At the agreed time, open the title on your own licensed streaming or broadcast service. Use the room here to count down, react and chat together. Afterscene does not stream or synchronize playback.');
@@ -532,7 +575,7 @@ async function partyPage(id) {
   const refreshHeading = () => {
     status.className = 'party-state ' + p.status;
     status.textContent = p.status === 'live' ? 'Live now' : p.status === 'ended' ? 'Party ended' : 'Scheduled';
-    facts.textContent = 'Hosted by ' + p.host + ' · ' + new Date(p.starts_at).toLocaleString() + ' · ' + many(p.participants, 'participant');
+    facts.textContent = 'Hosted by ' + p.host + ' · ' + new Date(p.starts_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) + ' · ' + many(p.participants, 'participant');
   };
   refreshHeading(); paint(); render();
   view.replaceChildren(h('div', { class: 'wrap' },
@@ -543,13 +586,13 @@ async function partyPage(id) {
   async function poll() {
     const fresh = await api('/parties/' + id + '?after=' + (data.messages.at(-1)?.id || 0));
     if (my !== nav) return;
-    data.messages.push(...fresh.messages);
+    data.messages.push(...fresh.messages.filter(m => !data.messages.some(x => x.id === m.id)));
     data.members = fresh.members;
     p = fresh.party;
     refreshHeading(); render(); paint();
     if (p.status === 'ended' && timer) { clearInterval(timer); timer = null; }
   }
-  if (data.joined && p.status !== 'ended') {
+  if (p.joined && p.status !== 'ended') {
     timer = setInterval(() => { if (!document.hidden) poll().catch(() => {}); }, 3000);
     stopChat = () => { if (timer) clearInterval(timer); timer = null; stopChat = () => {}; };
   }
@@ -743,11 +786,11 @@ async function profile(username) {
       heading.querySelector('.facts').textContent = many(p.followers, 'follower') + ' · ' + many(p.following, 'following');
     } finally { follow.disabled = false; }
   }) }, p.is_following ? 'Following' : 'Follow');
-  const out = h('div', { class: 'feed' });
+  const out = h('div');
   view.replaceChildren(h('div', { class: 'narrow' }, heading,
     p.username.toLowerCase() === user?.username?.toLowerCase() ? h('a', { class: 'text', href: '/account' }, 'Edit your account') : follow,
     h('h2', null, 'Posts'), out));
-  out.replaceChildren(...(data.posts.length ? data.posts.map(post) : [none('No posts yet', p.username + " hasn't shared anything yet.")]));
+  await pages(out, b => '/people/' + encodeURIComponent(p.username) + b, false, () => none('No posts yet', p.username + " hasn't shared anything yet."), data.posts);
 }
 async function single(id) {
   const my = nav, { post: p } = await api('/posts/' + id);
@@ -786,7 +829,7 @@ async function account() {
 async function moderation() {
   document.title = 'Moderation';
   const my = nav, a = await api('/admin'); if (my !== nav) return;
-  const act = (r, action, label, cls) => h('button', { class: 'btn ' + cls, onclick: tried(async () => { const run = async () => { await api(`/admin/reports/${r.type}/${r.target_id}`, 'POST', { action }); route(); }; if (action === 'keep') await run(); else confirmBox(label + '?', action === 'suspend' ? `${r.username} is signed out and can't come back. This ${r.type} is deleted.` : `This deletes ${r.username}'s ${r.type} for good.`, label, run); }) }, label);
+  const act = (r, action, label, cls) => h('button', { class: 'btn ' + cls, onclick: tried(async () => { const run = async () => { await api(`/admin/reports/${r.type}/${r.target_id}`, 'POST', { action }); route(); }; if (action === 'keep') await run(); else confirmBox(label + '?', action === 'suspend' ? `${r.username} is signed out and can't come back. This ${named(r.type)} is deleted.` : `This deletes ${r.username}'s ${named(r.type)} for good.`, label, run); }) }, label);
   const s=a.stats, metric=(label,value)=>h('div',{class:'metric-card'},h('small',null,label),h('strong',null,Number(value||0).toLocaleString()),);
   const metrics=h('div',{class:'metric-grid'},...[
     ['Members',s.users],['New members · 7 days',s.new_users_7d],['Creators',s.creators],['Titles',s.titles],
@@ -796,7 +839,7 @@ async function moderation() {
   const pulse=h('div',{class:'pulse-list'},...[
     ['Posts · 7 days',s.posts_7d],['Comments · 7 days',s.comments_7d],['Reviews · 7 days',s.reviews_7d],['Open reports',s.open_reports]
   ].map(([label,value])=>h('p',null,h('span',null,label),h('b',null,Number(value||0).toLocaleString()))));
-  const trend=h('div',{class:'trend'},a.signupTrend.map(d=>h('div',{class:'trend-day'},h('b',null,String(d.users)),h('span',null,new Date(d.signup_date+'T12:00:00').toLocaleDateString(undefined,{weekday:'short'})),h('i',{style:'--bar:'+Math.max(4,Math.min(80,d.users*8))+'px'}))));
+  const trend=h('div',{class:'trend'},a.signupTrend.map(d=>h('div',{class:'trend-day'},h('b',null,String(d.users)),h('span',null,new Date(d.signup_date+'T12:00:00').toLocaleDateString(undefined,{weekday:'short'})),h('i',{tall:Math.max(4,Math.min(80,d.users*8))}))));
   view.replaceChildren(h('div', { class: 'narrow' }, h('h1', null, 'Moderation'),
     h('h2',null,'Community overview'),h('p',{class:'facts'},'Aggregate platform totals. No individual viewing histories or private messages are shown here.'),metrics,
     h('h2',null,'Growth & acquisition'),h('div',{class:'metric-grid'},...[
@@ -810,7 +853,7 @@ async function moderation() {
       h('button',{class:'btn',onclick:tried(async()=>{await api('/admin/creator-verifications/'+r.id,'POST',{action:'approve'});route();})},'Approve verification'),
       h('button',{class:'btn bad',onclick:tried(async()=>{await api('/admin/creator-verifications/'+r.id,'POST',{action:'reject'});route();})},'Reject')))):h('p',{class:'facts'},'No creator verification requests are waiting.'),
     h('h2', { class: 'act' }, 'Reports'),
-    a.reports.length ? a.reports.map(r => h('div', { class: 'case' }, h('b', null, `${r.username}'s ${r.type}`), h('p', { class: 'facts' }, `${many(r.n, 'report')}: ${r.reasons.join(', ') || 'no reason given'}${r.hidden ? '. Hidden for now.' : ''}`), h('p', null, r.body), r.type === 'picture' && h('img', { class: 'bigpic', src: '/avatar/' + r.avatar, alt: `${r.username}'s profile picture` }), r.media && h('ul', { class: 'picks' }, r.media.map(m => h('li', null, h('a', { href: mp(m), target: '_blank' }, still(m))))), h('div', { class: 'act' }, act(r, 'keep', 'Keep it', 'quiet'), act(r, 'remove', 'Delete it', 'bad'), act(r, 'suspend', 'Delete and suspend', 'bad')))) : h('p', { class: 'lead' }, 'Nothing to look at. Reports from members show up here.'),
+    a.reports.length ? a.reports.map(r => h('div', { class: 'case' }, h('b', null, `${r.username}'s ${named(r.type)}`), h('p', { class: 'facts' }, `${many(r.n, 'report')}: ${r.reasons.join(', ') || 'no reason given'}${r.hidden ? '. Hidden for now.' : ''}`), h('p', null, r.body), r.type === 'picture' && h('img', { class: 'bigpic', src: '/avatar/' + r.avatar, alt: `${r.username}'s profile picture` }), r.media && h('ul', { class: 'picks' }, r.media.map(m => h('li', null, h('a', { href: mp(m), target: '_blank' }, still(m))))), h('div', { class: 'act' }, act(r, 'keep', 'Keep it', 'quiet'), act(r, 'remove', 'Delete it', 'bad'), act(r, 'suspend', 'Delete and suspend', 'bad')))) : h('p', { class: 'lead' }, 'Nothing to look at. Reports from members show up here.'),
     h('h2', { class: 'act' }, 'Movie and show lists'), h('p', { class: 'lead' }, a.tmdb ? 'Movies and artwork come from TMDB, and returning seasons from TVmaze. They update twice a day.' : 'Lists come from TVmaze, Apple and Wikidata, and update twice a day. A working TMDB_API_KEY in the Napiur panel adds posters for nearly every movie.'),
     h('div', { class: 'act' }, h('button', { class: 'btn', disabled: a.importing, onclick: tried(async () => { await api('/admin/import', 'POST'); toast('Import started. It takes a couple of minutes.'); route(); }) }, a.importing ? 'Importing…' : 'Import now')),
     h('ul', null, a.imports.map(i => h('li', { class: 'lead' }, `${new Date(i.finished_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}: ${i.added} titles from ${i.source}${i.problems ? '. ' + i.problems : ''}`)))));
@@ -851,17 +894,34 @@ async function route(keep) {
   } catch (e) { if (my === nav) view.replaceChildren(none("That didn't load", e.message, h('button', { class: 'btn', onclick: () => route() }, 'Try again'))); }
   if (my === nav) view.removeAttribute('aria-busy');
 }
-async function go(path) { history.pushState(null, '', path); if (!wide.matches) setDrawer(false); const chatTab = path.endsWith('/chat'); await route(); if (!chatTab) scrollTo(0, 0); view.focus({ preventScroll: true }); }
-addEventListener('popstate', () => route());
+async function go(path) {
+  saveY(); history.pushState(null, '', path); if (!wide.matches) setDrawer(false);
+  await travel(() => scrollTo(0, 0));
+  if (!view.contains(document.activeElement)) view.focus({ preventScroll: true });
+}
+// Draws the page, then puts it at the right height. Live chat picks its own.
+async function travel(place) {
+  clearTimeout(keepY); moving++; showBar();
+  try { const done = route(), my = nav; await done; if (my === nav && !location.pathname.endsWith('/chat')) { place(); showBar(); } } finally { moving--; }
+}
+history.scrollRestoration = 'manual';
+addEventListener('popstate', e => {
+  document.querySelectorAll('dialog').forEach(d => d.close());
+  if (!wide.matches) setDrawer(false);
+  const y = e.state?.y || 0;
+  travel(() => scrollTo(0, y));
+});
 document.addEventListener('click', e => {
+  if (e.target.closest('.skip')) { e.preventDefault(); view.focus(); return; }
   const a = e.target.closest('a[href^="/"]');
   if (!a || a.target || e.metaKey || e.ctrlKey || e.shiftKey || a.pathname.startsWith('/media/')) return;
   e.preventDefault(); go(a.pathname);
 });
 (async () => {
   try { user = (await api('/me')).user; } catch { /* the page below says so */ }
-  if(growthAttribution.source||growthAttribution.code||growthAttribution.campaign){
+  if(growthAttribution.landed){
     api('/referrals/visit','POST',growthAttribution).catch(()=>{});
   }
-  await refresh(); setDrawer(wide.matches); await route(); mine.sync();
+  const y = history.state?.y || 0;
+  await refresh(); setDrawer(wide.matches); await travel(() => scrollTo(0, y)); mine.sync();
 })();
