@@ -47,7 +47,8 @@ const growthAttribution = (() => {
   }catch{return {...current,landed};}
 })();
 let toastTimer;
-const toast = m => { $('#toast').textContent = m; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 3600); };
+// A popover, so it also shows above an open sheet or dialog.
+const toast = m => { const t = $('#toast'); t.textContent = m; try { t.hidePopover(); t.showPopover(); } catch { /* older browser */ } clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 3600); };
 const tried = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
 const asDate = d => new Date(d + 'T12:00:00');
 const nice = d => asDate(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -87,7 +88,7 @@ const confirmBox = (title, text, label, fn) => { const d = dialog(title, h('p', 
 
 /* ---- Signing in ---- */
 function signIn(join = false, after) {
-  document.querySelector('dialog')?.close();
+  document.querySelector('dialog:not(.sheet)')?.close();
   const err = h('p', { class: 'err', role: 'alert' });
   const form = h('form', { onsubmit: async e => {
     e.preventDefault();
@@ -306,7 +307,7 @@ async function pages(out, url, grid, empty, first) {
     const { posts } = !before && first ? { posts: first } : await api(url(before ? '?before=' + before : ''));
     if (my !== nav) return;
     if (!posts.length && !before) { out.replaceChildren(empty()); return; }
-    list.append(...posts.filter(p => p.media?.length).map(grid ? tile : post));
+    list.append(...posts.filter(p => p.media?.length).map(p => grid ? tile(p) : post(p)));
     more.replaceChildren(...(posts.length === 18 ? [h('button', { class: 'btn quiet', onclick: tried(() => load(posts.at(-1).id)) }, 'Show older posts')] : []));
   };
   await load();
@@ -320,27 +321,26 @@ function reel(p) {
   const go = d => () => s.scrollBy({ left: d * s.clientWidth, behavior: 'smooth' });
   return veil(h('div', { class: 'reel' }, s, n > 1 && [count, h('button', { class: 'icon step l', 'aria-label': 'Previous', onclick: go(-1) }, icon('left')), h('button', { class: 'icon step r', 'aria-label': 'Next', onclick: go(1) }, icon('right'))]), p.spoiler);
 }
-function post(p) {
-  const likeN = h('span'), talkN = h('span', null, p.comments || ''), like = h('button', null, icon('heart'), likeN), talk = h('div', { class: 'talk', hidden: true });
+// full: the post's own page, where the conversation is already open underneath.
+function post(p, full) {
+  const likeN = h('span'), talkN = h('span'), like = h('button', null, icon('heart'), likeN), said = h('div');
+  const talked = n => { p.comments = n; talkN.textContent = n || ''; talkB.setAttribute('aria-label', n ? `Comments, ${n}` : 'Comment'); if (!full) said.replaceChildren(...peek()); };
+  const open = () => full ? full.write() : convo.open(p, talked);
+  const talkB = h('button', { onclick: open }, icon('talk'), talkN);
+  const peek = () => p.comments ? [h('button', { class: 'peek', onclick: open }, p.said && h('span', null, h('b', null, p.said.username), ' ', p.said.body), h('small', null, p.comments === 1 && p.said ? 'Reply' : `See ${many(p.comments, 'comment')}`))] : [];
+  talked(p.comments);
   const paint = () => { like.className = p.liked ? 'liked' : ''; like.setAttribute('aria-pressed', p.liked); like.setAttribute('aria-label', `Like, ${many(p.likes, 'like')}`); likeN.textContent = p.likes || ''; };
   paint();
   like.onclick = tried(async () => { if (!signedIn()) return; const on = !p.liked; const flip = () => { p.liked = !p.liked; p.likes += p.liked ? 1 : -1; paint(); }; flip(); try { await api(`/posts/${p.id}/like`, on ? 'PUT' : 'DELETE'); } catch (e) { flip(); throw e; } });
   const el = h('article', { class: 'post' },
-    h('div', { class: 'by' }, face(p.username, p.avatar), h('div', null, h('a', { href: '/u/' + encodeURIComponent(p.username) }, h('b', null, p.username)), h('br'), h('a', { href: '/t/' + p.title_id }, p.title), h('small', null, ', ' + ago(p.created_at))), dots('post', p, () => { el.remove(); if (location.pathname === '/p/' + p.id) go('/t/' + p.title_id); })),
+    h('div', { class: 'by' }, face(p.username, p.avatar), h('div', null, h('a', { href: '/u/' + encodeURIComponent(p.username) }, h('b', null, p.username)), h('br'), h('a', { href: '/t/' + p.title_id }, p.title), h('small', null, ', ' + ago(p.created_at))), dots('post', p, () => { el.remove(); if (full) go('/t/' + p.title_id); })),
     p.hidden && h('p', { class: 'cap err' }, 'Hidden while a moderator checks a report. Only you can see it.'),
     p.featured && h('span', { class: 'creator-tag' }, 'Featured by creator'),
     reel(p),
-    h('div', { class: 'does' }, like, h('button', { 'aria-label': `Comments, ${p.comments}`, onclick: tried(async () => { talk.hidden = !talk.hidden; if (!talk.hidden) await comments(p, talk, talkN); }) }, icon('talk'), talkN),
+    h('div', { class: 'does' }, like, talkB,
       h('button', { 'aria-label': 'Share this post', onclick: async () => { const url = location.origin + '/p/' + p.id; try { if (navigator.share) await navigator.share({ url, title: p.title }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch { /* closed the share sheet */ } } }, icon('share'))),
-    p.body && veil(h('div', null, h('p', { class: 'cap' }, h('b', null, p.username), ' ', p.body)), p.spoiler, 'Show caption'), talk);
+    p.body && veil(h('div', null, h('p', { class: 'cap' }, h('b', null, p.username), ' ', p.body)), p.spoiler, 'Show caption'), said);
   return el;
-}
-async function comments(p, box, count) {
-  const list = h('ul');
-  const line = c => { const li = h('li', null, face(c.username, c.avatar), h('p', null, h('a', { href: '/u/' + encodeURIComponent(c.username) }, h('b', null, c.username)), ' ', c.body), dots('comment', c, () => { li.remove(); count.textContent = --p.comments || ''; })); return li; };
-  const { comments: all } = await api(`/posts/${p.id}/comments`);
-  box.replaceChildren(list, sayBox('Add a comment', 600, async text => { const { comment } = await api(`/posts/${p.id}/comments`, 'POST', { body: text }); list.append(line(comment)); count.textContent = ++p.comments; }));
-  list.append(...all.map(line));
 }
 function sayBox(label, max, send, extra) {
   const ta = h('textarea', { rows: 1, maxlength: max, placeholder: label, 'aria-label': label, oninput: () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 3, 140) + 'px'; }, onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); f.requestSubmit(); } } });
@@ -447,15 +447,16 @@ async function chat(t, body) {
 
 /* ---- Item menu: delete, report, block ---- */
 const named = type => ({ picture: 'profile picture', party_message: 'message' })[type] || type;
-function dots(type, it, gone) {
+function dots(type, it, gone, edit) {
   return h('button', { class: 'icon', 'aria-label': 'Options for ' + it.username + "'s " + named(type), onclick: () => {
     const remove = () => confirmBox(`Delete this ${named(type)}?`, "It can't be brought back.", 'Delete', async () => { await api(`/items/${type}/${it.id}`, 'DELETE'); gone(); toast('Deleted'); });
+    if (it.mine && edit) { const d = dialog(`Your ${named(type)}`, h('div', { class: 'options' }, h('button', { class: 'btn quiet', onclick: () => { d.close(); edit(); } }, 'Edit'), h('button', { class: 'btn bad', onclick: () => { d.close(); remove(); } }, 'Delete'))); return; }
     if (it.mine) return remove();
     if (!signedIn()) return;
     const d = dialog(`${it.username}'s ${named(type)}`, h('div', { class: 'options' },
       h('button', { class: 'btn quiet', onclick: () => { d.close(); report(type, it); } }, 'Report to moderators'),
       it.avatar && h('button', { class: 'btn quiet', onclick: () => { d.close(); report('picture', it); } }, 'Report profile picture'),
-      h('button', { class: 'btn quiet', onclick: () => { d.close(); confirmBox(`Block ${it.username}?`, "You won't see anything they post. They aren't told.", 'Block', async () => { await api('/blocks/' + it.username, 'PUT'); toast(`Blocked ${it.username}`); route(); }); } }, 'Block ' + it.username),
+      h('button', { class: 'btn quiet', onclick: () => { d.close(); confirmBox(`Block ${it.username}?`, "You won't see anything they post. They aren't told.", 'Block', async () => { await api('/blocks/' + it.username, 'PUT'); toast(`Blocked ${it.username}`); convo.leave(); route(); }); } }, 'Block ' + it.username),
       user.admin && h('button', { class: 'btn bad', onclick: () => { d.close(); remove(); } }, 'Delete as moderator')));
   } }, icon('dots'));
 }
@@ -481,14 +482,11 @@ async function communityPage(slug){
  view.replaceChildren(h('div',{class:'wrap'},h('a',{class:'text',href:'/communities'},'← All communities'),h('h1',null,c.name),h('p',{class:'lead'},c.description),h('div',{class:'act'},join,facts),form,h('h2',null,'Latest discussions'),list));
 }
 function discussionCard(d,slug){return h('article',{class:'discussion-card'},h('a',{href:'/c/'+slug+'/d/'+d.id},h('h2',null,d.title),d.body&&h('p',null,d.spoiler?'Spoiler-protected discussion':d.body),h('small',null,'Started by '+d.username+' · '+ago(d.created_at)+' · '+many(d.replies,'reply','replies'))),dots('discussion',d,()=>route()));}
-async function discussionPage(slug,did){
- const my=nav,{community:c,discussion:d,replies}=await api('/communities/'+slug+'/discussions/'+did);if(my!==nav)return;document.title=d.title+' · '+c.name;
- const replyList=h('div',{class:'reply-list'});
- const render=()=>replyList.replaceChildren(...(replies.length?replies.map(r=>h('article',{class:'reply-card'},h('div',{class:'byline'},h('a',{href:'/u/'+encodeURIComponent(r.username)},r.username),h('small',null,' · '+ago(r.created_at))),veil(h('p',null,r.body),r.spoiler),dots('reply',r,()=>route()))):[none('No replies yet','Be the first to add something useful to this discussion.')]));
- render();
- const textBox=h('textarea',{rows:3,maxlength:1200,placeholder:'Write a thoughtful reply…'}),spoiler=h('input',{type:'checkbox'});
- const form=h('form',{class:'discussion-form',onsubmit:async e=>{e.preventDefault();if(!signedIn(()=>form.requestSubmit()))return;const button=form.querySelector('button[type=submit]');button.disabled=true;try{const {reply}=await api('/communities/'+slug+'/discussions/'+did+'/replies','POST',{body:textBox.value,spoiler:spoiler.checked});replies.push(reply);textBox.value='';spoiler.checked=false;render();}catch(error){toast(error.message);}button.disabled=false;}},h('h2',null,'Add your reply'),textBox,h('label',{class:'tick'},spoiler,h('span',null,'Contains spoilers')),h('button',{class:'btn',type:'submit'},'Reply'));
- view.replaceChildren(h('div',{class:'wrap'},h('a',{class:'text',href:'/c/'+slug},'← '+c.name),h('h1',null,d.title),h('p',{class:'facts'},'Started by '+d.username+' · '+ago(d.created_at)),d.body&&veil(h('div',{class:'discussion-body'},h('p',null,d.body)),d.spoiler),form,h('h2',null,'Replies'),replyList));
+async function discussionPage(slug,did,at){
+ const my=nav,{community:c,discussion:d}=await api('/communities/'+slug+'/discussions/'+did);if(my!==nav)return;document.title=d.title+' · '+c.name;
+ const t=convo.inline('reply',d,{at});
+ view.replaceChildren(h('div',{class:'narrow talking'},h('a',{class:'text',href:'/c/'+slug},'← '+c.name),h('h1',null,d.title),h('div',{class:'asked'},face(d.username,d.avatar),h('p',{class:'facts'},'Started by ',h('a',{href:'/u/'+encodeURIComponent(d.username)},d.username),' · '+ago(d.created_at)),dots('discussion',d,()=>go('/c/'+slug))),d.body&&veil(h('div',{class:'discussion-body'},h('p',null,d.body)),d.spoiler),t.el));
+ await t.load();
 }
 
 /* ---- Watch parties ---- */
@@ -792,13 +790,15 @@ async function profile(username) {
     h('h2', null, 'Posts'), out));
   await pages(out, b => '/people/' + encodeURIComponent(p.username) + b, false, () => none('No posts yet', p.username + " hasn't shared anything yet."), data.posts);
 }
-async function single(id) {
+async function single(id, at) {
   const my = nav, { post: p } = await api('/posts/' + id);
   if (my !== nav) return;
   document.title = `${p.username} on ${p.title}`;
-  const el = post(p);
+  let el;
+  const t = convo.inline('comment', p, { at, count: n => { p.comments = n; const b = el.querySelector('.does button:nth-child(2)'); b.lastChild.textContent = n || ''; } });
+  el = post(p, t); el.append(t.el); el.classList.add('full');
   view.replaceChildren(h('div', { class: 'feed' }, h('div', { class: 'tools' }, h('a', { class: 'btn quiet', href: '/t/' + p.title_id }, icon('left'), p.title)), el));
-  el.querySelector('.does button:nth-child(2)').click();
+  await t.load();
 }
 async function account() {
   document.title = 'Your account';
@@ -874,7 +874,7 @@ async function route(keep) {
   try {
     if (p === '/') await discover();
     else if ((m = p.match(/^\/t\/(\d+)(\/reviews|\/chat)?$/))) await community(m[1], m[2] || '');
-    else if ((m = p.match(/^\/p\/(\d+)$/))) await single(m[1]);
+    else if ((m = p.match(/^\/p\/(\d+)(?:\/c\/(\d+))?$/))) await single(m[1], +m[2] || 0);
     else if (p.startsWith('/u/')) await profile(decodeURIComponent(p.slice(3)));
     else if (p === '/following') await feed();
     else if (p === '/library') await libraryPage();
@@ -885,7 +885,7 @@ async function route(keep) {
     else if (p === '/invite') await invitePage();
     else if ((m = p.match(/^\/parties\/new\/(\d+)$/))) await partyCreatePage(m[1]);
     else if ((m = p.match(/^\/party\/(\d+)$/))) await partyPage(m[1]);
-    else if ((m = p.match(/^\/c\/([a-z0-9-]+)\/d\/(\d+)$/))) await discussionPage(m[1],m[2]);
+    else if ((m = p.match(/^\/c\/([a-z0-9-]+)\/d\/(\d+)(?:\/r\/(\d+))?$/))) await discussionPage(m[1],m[2],+m[3]||0);
     else if ((m = p.match(/^\/c\/([a-z0-9-]+)$/))) await communityPage(m[1]);
     else if (p === '/account') await account();
     else if (p === '/moderation') await moderation();
@@ -895,17 +895,18 @@ async function route(keep) {
   if (my === nav) view.removeAttribute('aria-busy');
 }
 async function go(path) {
-  saveY(); history.pushState(null, '', path); if (!wide.matches) setDrawer(false);
+  if (convo.leave()) history.replaceState(null, '', path); else { saveY(); history.pushState(null, '', path); } if (!wide.matches) setDrawer(false);
   await travel(() => scrollTo(0, 0));
   if (!view.contains(document.activeElement)) view.focus({ preventScroll: true });
 }
 // Draws the page, then puts it at the right height. Live chat picks its own.
 async function travel(place) {
   clearTimeout(keepY); moving++; showBar();
-  try { const done = route(), my = nav; await done; if (my === nav && !location.pathname.endsWith('/chat')) { place(); showBar(); } } finally { moving--; }
+  try { const done = route(), my = nav; await done; if (my === nav && !/\/(chat|[cr]\/\d+)$/.test(location.pathname)) { place(); showBar(); } } finally { moving--; }
 }
 history.scrollRestoration = 'manual';
 addEventListener('popstate', e => {
+  if (convo.back()) return;
   document.querySelectorAll('dialog').forEach(d => d.close());
   if (!wide.matches) setDrawer(false);
   const y = e.state?.y || 0;
