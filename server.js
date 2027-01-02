@@ -1,7 +1,7 @@
 const express = require('express'), compression = require('compression'), path = require('path');
 const { pool, rows, one } = require('./lib/db');
 const pwa = require('./lib/pwa');
-const people = require('./lib/people'), push = require('./lib/push');
+const people = require('./lib/people'), push = require('./lib/push'), talk = require('./lib/talk');
 const auth = require('./lib/auth'), media = require('./lib/media');
 const { runImport, searchOutside, isDue } = require('./lib/catalogue');
 
@@ -232,6 +232,7 @@ api.delete('/me', need, async (req, res) => {
   const u = await one('SELECT pass FROM users WHERE id=$1', [req.user.id]);
   if (!await auth.check(String(req.body?.password || '').slice(0, 200), u.pass)) fail(401, "That password isn't right.");
   await media.removeFiles(await rows('SELECT id,file FROM media WHERE user_id=$1', [req.user.id]));
+  await talk.forget(req.user.id);
   await one('DELETE FROM users WHERE id=$1', [req.user.id]);
   await people.unlink(req.user.avatar);
   await auth.end(req, res);
@@ -314,15 +315,9 @@ api.post('/communities/:slug/discussions',need,async(req,res)=>{
 });
 api.get('/communities/:slug/discussions/:discussionId',async(req,res)=>{
  const c=await communityRow(str(req.params.slug,60,'a community name'),me(req));if(!c)fail(404,"We couldn't find that community.");
- const discussion=await one(`SELECT d.id,d.title,d.body,d.spoiler,d.created_at,u.username,d.user_id=$2 mine FROM discussions d JOIN users u ON u.id=d.user_id WHERE d.id=$1 AND d.community_id=$3 AND (NOT d.hidden OR d.user_id=$2) AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id=$2 AND b.blocked_id=d.user_id)`,[id(req.params.discussionId),me(req),c.id]);
+ const discussion=await one(`SELECT d.id,d.title,d.body,d.spoiler,d.created_at,u.username,CASE WHEN u.avatar_hidden AND u.id<>$2 THEN NULL ELSE u.avatar END avatar,d.user_id=$2 mine FROM discussions d JOIN users u ON u.id=d.user_id WHERE d.id=$1 AND d.community_id=$3 AND (NOT d.hidden OR d.user_id=$2) AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id=$2 AND b.blocked_id=d.user_id)`,[id(req.params.discussionId),me(req),c.id]);
  if(!discussion)fail(404,"We couldn't find that discussion.");
- const replies=await rows(`SELECT r.id,r.body,r.spoiler,r.created_at,u.username,r.user_id=$2 mine FROM discussion_replies r JOIN users u ON u.id=r.user_id WHERE r.discussion_id=$1 AND (NOT r.hidden OR r.user_id=$2) AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id=$2 AND b.blocked_id=r.user_id) ORDER BY r.id LIMIT 300`,[discussion.id,me(req)]);
- res.json({community:c,discussion,replies});
-});
-api.post('/communities/:slug/discussions/:discussionId/replies',need,async(req,res)=>{
- auth.limit('discussion-reply:'+req.user.id,20,60);const c=await one('SELECT id FROM communities WHERE slug=$1',[str(req.params.slug,60,'a community name')]);if(!c)fail(404,"We couldn't find that community.");
- const reply=await one(`INSERT INTO discussion_replies (discussion_id,user_id,body,spoiler) SELECT d.id,$2,$3,$4 FROM discussions d WHERE d.id=$1 AND d.community_id=$5 AND NOT d.hidden RETURNING id,body,spoiler,created_at`,[id(req.params.discussionId),req.user.id,str(req.body?.body,1200,'your reply'),req.body?.spoiler===true,c.id]);
- if(!reply)fail(404,"We couldn't find that discussion.");res.json({reply:{...reply,username:req.user.username,mine:true}});
+ res.json({community:c,discussion});
 });
 
 /* ---- Watch parties ---- */
@@ -391,7 +386,9 @@ const SEEN = a => `(NOT ${a}.hidden OR ${a}.user_id=$1) AND ${a}.user_id NOT IN 
 const posts = (where, args) => rows(`SELECT p.id,p.body,p.spoiler,p.hidden,p.featured,p.created_at,u.username,${PIC},t.id title_id,t.name title,p.user_id=$1 mine,
     (SELECT json_agg(json_build_object('id',m.id,'kind',m.kind,'w',m.w,'h',m.h) ORDER BY m.pos) FROM media m WHERE m.post_id=p.id) media,
     (SELECT count(*)::int FROM likes l WHERE l.post_id=p.id) likes, EXISTS (SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user_id=$1) liked,
-    (SELECT count(*)::int FROM comments c WHERE c.post_id=p.id AND NOT c.hidden) comments
+    (SELECT count(*)::int FROM comments c WHERE c.post_id=p.id AND NOT c.hidden) comments,
+    (SELECT json_build_object('id',c.id,'username',cu.username,'body',left(c.body,160)) FROM comments c JOIN users cu ON cu.id=c.user_id WHERE c.post_id=p.id AND c.root_id IS NULL AND NOT c.hidden AND NOT c.spoiler AND NOT p.spoiler
+      AND c.user_id NOT IN (SELECT blocked_id FROM blocks WHERE user_id=$1) ORDER BY (SELECT count(*) FROM comment_reactions r WHERE r.item_id=c.id)+(SELECT count(*) FROM comments x WHERE x.root_id=c.id AND NOT x.hidden) DESC,c.id DESC LIMIT 1) said
   FROM posts p JOIN users u ON u.id=p.user_id JOIN titles t ON t.id=p.title_id WHERE ${SEEN('p')} AND p.id < $2 AND ${where} ORDER BY p.id DESC LIMIT 18`, args);
 const after = req => { const n = Number(req.query.after); return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : 0; };
 const before = req => req.query.before ? id(req.query.before) : 2147483647;
@@ -424,14 +421,7 @@ api.post('/titles/:id/posts', need, async (req, res) => {
 async function dropPost(n) { await media.removeFiles(await rows('SELECT id,file FROM media WHERE post_id=$1', [n])); await one('DELETE FROM posts WHERE id=$1', [n]); }
 api.put('/posts/:id/like', need, async (req, res) => { await one('INSERT INTO likes SELECT id,$2 FROM posts WHERE id=$1 ON CONFLICT DO NOTHING', [req.n, req.user.id]); res.json({}); });
 api.delete('/posts/:id/like', need, async (req, res) => { await one('DELETE FROM likes WHERE post_id=$1 AND user_id=$2', [req.n, req.user.id]); res.json({}); });
-api.get('/posts/:id/comments', async (req, res) => res.json({ comments: await rows(`SELECT c.id,c.body,c.created_at,u.username,${PIC},c.user_id=$1 mine FROM comments c JOIN users u ON u.id=c.user_id WHERE c.post_id=$2 AND ${SEEN('c')} ORDER BY c.id LIMIT 300`, [me(req), req.n]) }));
-api.post('/posts/:id/comments', need, async (req, res) => {
-  auth.limit('comment:' + req.user.id, 20, 60);
-  const c = await one('INSERT INTO comments (post_id,user_id,body) SELECT id,$2,$3 FROM posts WHERE id=$1 RETURNING id,body,created_at', [req.n, req.user.id, str(req.body?.body, 600, 'your comment')]);
-  if (!c) fail(404, 'That post is gone.');
-  push.reply(c.id);
-  res.json({ comment: { ...c, username: req.user.username, avatar: req.user.avatar, mine: true } });
-});
+talk.routes(api, { need, str, id, fail });
 
 /* ---- Reviews ---- */
 api.get('/titles/:id/reviews', async (req, res) => res.json({
@@ -466,7 +456,7 @@ api.post('/titles/:id/chat', need, async (req, res) => {
 /* ---- Removing, reporting, blocking ---- */
 const TABLE = { post: 'posts', comment: 'comments', review: 'reviews', message: 'messages', picture: 'pictures', discussion: 'discussions', reply: 'discussion_replies', party_message: 'party_messages' };
 const table = v => Object.hasOwn(TABLE, v) ? TABLE[v] : fail(404, "We couldn't find that.");
-const drop = (type, n) => type === 'post' ? dropPost(n) : type === 'picture' ? people.removePicture(n) : one(`DELETE FROM ${table(type)} WHERE id=$1`, [n]);
+const drop = (type, n) => type === 'post' ? dropPost(n) : type === 'picture' ? people.removePicture(n) : type === 'comment' || type === 'reply' ? talk.remove(type, n) : one(`DELETE FROM ${table(type)} WHERE id=$1`, [n]);
 api.delete('/items/:type/:id', need, async (req, res) => {
   const it = await one(`SELECT user_id FROM ${table(req.params.type)} WHERE id=$1`, [req.n]);
   if (it && it.user_id !== req.user.id && req.user.role !== 'admin') fail(403, 'You can only delete your own things.');

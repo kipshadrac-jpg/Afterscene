@@ -1,6 +1,6 @@
 // Opens the app without a connection and shows what was last loaded.
 const SHELL = 'as-shell-__VERSION__', DATA = 'as-data';
-const FILES = ['/', '/style.css', '/theme.js', '/poster.js', '/pwa.js', '/me.js', '/clip.js', '/app.js', '/icon.svg', '/icon-192.png', '/manifest.webmanifest', '/fonts/plex.woff2', '/fonts/plex-ext.woff2'];
+const FILES = ['/', '/style.css', '/theme.js', '/poster.js', '/pwa.js', '/me.js', '/clip.js', '/talk.js', '/app.js', '/icon.svg', '/icon-192.png', '/manifest.webmanifest', '/fonts/plex.woff2', '/fonts/plex-ext.woff2'];
 // Answers worth keeping for offline. Moderation, search and chat always need a connection.
 const KEEP = /^\/api\/(me|following|feed|discover|titles\/\d+(\/(posts|reviews))?|posts\/\d+(\/comments)?)$/;
 
